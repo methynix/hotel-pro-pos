@@ -43,3 +43,42 @@ form{
   @apply flex flex-col space-y-6
 }
 
+
+/* Vertical finance slideshow for the auth side panel.
+   Six frames (five slides plus a copy of the first) so the loop is seamless.
+   Each slide holds for 16% of the cycle, then slides up during 4%. */
+@keyframes finance-rise {
+  0%, 16%   { transform: translateY(0); }
+  20%, 36%  { transform: translateY(-16.6667%); }
+  40%, 56%  { transform: translateY(-33.3333%); }
+  60%, 76%  { transform: translateY(-50%); }
+  80%, 96%  { transform: translateY(-66.6667%); }
+  100%      { transform: translateY(-83.3333%); }
+}
+
+.finance-track {
+  animation: finance-rise 30s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .finance-track { animation: none; }
+}
+
+/* Floating glass icon tiles on the auth form side. Endless drift and turn. */
+@keyframes glass-float-a {
+  0%   { transform: translate(0, 0) rotate(0deg); }
+  50%  { transform: translate(14px, -22px) rotate(180deg); }
+  100% { transform: translate(0, 0) rotate(360deg); }
+}
+@keyframes glass-float-b {
+  0%   { transform: translate(0, 0) rotate(0deg); }
+  50%  { transform: translate(-18px, 20px) rotate(-180deg); }
+  100% { transform: translate(0, 0) rotate(-360deg); }
+}
+.glass-float-a { animation: glass-float-a 26s linear infinite; }
+.glass-float-b { animation: glass-float-b 34s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-float-a, .glass-float-b { animation: none; }
+}

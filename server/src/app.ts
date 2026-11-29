@@ -42,8 +42,13 @@ app.use(helmet({
 
 app.use(compression());
 
+// Browsers send the origin without a trailing slash, so normalise before comparing.
+const allowedOrigins = [env.CLIENT_URL, ...env.CORS_ORIGINS.split(','), 'http://localhost:5173']
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(cors({
-  origin: [env.CLIENT_URL, 'http://localhost:5173'],
+  origin: allowedOrigins,
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'x-csrf-token', 'Idempotency-Key'],
   exposedHeaders: ['x-csrf-token', 'Idempotent-Replayed'],

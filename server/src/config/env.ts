@@ -9,6 +9,8 @@ const envSchema = z.object({
   REFRESH_TOKEN_EXPIRY: z.string().default('7d'),
   CSRF_TOKEN_SECRET: z.string().min(32, 'CSRF_TOKEN_SECRET must be at least 32 characters'),
   CLIENT_URL: z.string().url('Invalid CLIENT_URL'),
+  // Extra allowed browser origins, comma separated (e.g. a custom domain).
+  CORS_ORIGINS: z.string().default(''),
   HTTPS_ONLY: z.string().default('false'),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   // Email is optional: without a key, notifications are in-app only.
@@ -27,6 +29,7 @@ export interface EnvVars {
   REFRESH_TOKEN_EXPIRY: string;
   CSRF_TOKEN_SECRET: string;
   CLIENT_URL: string;
+  CORS_ORIGINS: string;
   HTTPS_ONLY: boolean;
   LOG_LEVEL: 'error' | 'warn' | 'info' | 'debug';
   RESEND_API_KEY?: string;
