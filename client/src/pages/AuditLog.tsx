@@ -151,7 +151,7 @@ const AuditLog: FC = () => {
 
   const { data, loading, error, reload } = useAsyncData(
     () => auditService.getEntries({ page, limit: PAGE_SIZE, entityType: entityType || undefined }),
-    { items: [] as AuditLogEntry[], pagination: { page: 1, limit: PAGE_SIZE, total: 0, pages: 1 } },
+    { items: [] as AuditLogEntry[], pagination: { page: 1, limit: PAGE_SIZE, total: 0, pages: 1 }, summary: {} },
     [page, entityType],
   );
   const pages = Math.max(1, Math.ceil(data.pagination.total / PAGE_SIZE));

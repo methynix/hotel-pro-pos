@@ -218,12 +218,13 @@ export interface Pagination {
 export interface PaginatedResponse<T> {
   success: boolean;
   data: T[];
-  meta?: { pagination?: Pagination };
+  meta?: { pagination?: Pagination; summary?: Record<string, unknown> };
 }
 
-export interface Paginated<T> {
+export interface Paginated<T, S = Record<string, never>> {
   items: T[];
   pagination: Pagination;
+  summary: S;
 }
 
 export interface ListParams {
@@ -231,8 +232,30 @@ export interface ListParams {
   limit?: number;
 }
 
-export type TransactionFilters = ListParams;
-export type ExpenseFilters = ListParams;
+export interface TransactionFilters extends ListParams {
+  search?: string;
+  type?: string;
+  status?: string;
+  accountId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  amountMin?: string;
+  amountMax?: string;
+  hideVoided?: boolean;
+}
+
+export interface TransactionSummary {
+  inflow: number;
+  outflow: number;
+}
+
+export interface ExpenseFilters extends ListParams {
+  search?: string;
+  status?: string;
+  categoryId?: string;
+}
+
+export type ExpenseSummary = Record<'pending' | 'approved' | 'paid' | 'rejected', { total: number; count: number }>;
 
 export interface ApiError {
   message: string;

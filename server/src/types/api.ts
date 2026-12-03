@@ -23,6 +23,7 @@ export interface PaginatedResponse<T> extends ApiResponse<T[]> {
       total: number;
       pages: number;
     };
+    summary?: Record<string, unknown>;
   };
 }
 

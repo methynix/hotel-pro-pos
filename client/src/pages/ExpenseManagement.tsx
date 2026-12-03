@@ -4,8 +4,9 @@ import { expenseService } from '../services/expenseService';
 import { categoryService } from '../services/categoryService';
 import { accountService } from '../services/accountService';
 import { newIdempotencyKey } from '../services/crud';
-import { Account, Category, Expense } from '../types';
+import { Account, Category, Expense, ExpenseSummary } from '../types';
 import { useAsyncData } from '../hooks/useAsyncData';
+import { useDebounced } from '../hooks/useDebounced';
 import { usePermissions } from '../hooks/usePermissions';
 import { useToast } from '../hooks/useToast';
 import { useFormatters } from '../hooks/useFormatters';
@@ -54,27 +55,47 @@ const ExpenseManagement: FC = () => {
   const toast = useToast();
   const fmt = useFormatters();
 
-  const { data, setData, loading, error, reload } = useAsyncData(
+  // Categories and accounts feed the form and the filters; a failed load is shown, not hidden.
+  const refs = useAsyncData(
     async () => {
-      const [expenses, categories, accounts] = await Promise.all([
-        expenseService.getAllExpenses({ page: 1, limit: 500 }).then((res) => res.items),
-        categoryService.getAllCategories().catch(() => [] as Category[]),
-        accountService.getAllAccounts().catch(() => [] as Account[]),
-      ]);
-      return { expenses, categories, accounts };
+      const [categories, accounts] = await Promise.all([categoryService.getAllCategories(), accountService.getAllAccounts()]);
+      return { categories, accounts };
     },
-    { expenses: [] as Expense[], categories: [] as Category[], accounts: [] as Account[] },
+    { categories: [] as Category[], accounts: [] as Account[] },
   );
-  const { expenses, categories, accounts } = data;
+  const { categories, accounts } = refs.data;
   const activeAccounts = useMemo(() => accounts.filter((a) => a.status === 'active'), [accounts]);
   const accountName = (id?: string) => accounts.find((a) => a._id === id)?.name ?? 'an account';
-  const setExpenses = (update: (list: Expense[]) => Expense[]) =>
-    setData((d) => ({ ...d, expenses: update(d.expenses) }));
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | ExpenseStatus>('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [page, setPage] = useState(1);
+  const term = useDebounced(search.trim(), 300);
+
+  // Search, filters and pagination run on the server, so every expense is reachable.
+  const list = useAsyncData(
+    () => expenseService.getAllExpenses({ search: term, status: statusFilter, categoryId: categoryFilter, page, limit: PAGE_SIZE }),
+    {
+      items: [] as Expense[],
+      pagination: { page: 1, limit: PAGE_SIZE, total: 0, pages: 1 },
+      summary: {
+        pending: { total: 0, count: 0 },
+        approved: { total: 0, count: 0 },
+        paid: { total: 0, count: 0 },
+        rejected: { total: 0, count: 0 },
+      } as ExpenseSummary,
+    },
+    [term, statusFilter, categoryFilter, page],
+  );
+  const loading = refs.loading || list.loading;
+  const error = list.error || refs.error;
+  const reload = () => Promise.all([refs.reload(), list.reload()]).then(() => undefined);
+  const pageItems = list.data.items;
+  const totalCount = list.data.pagination.total;
+  const pages = Math.max(1, list.data.pagination.pages);
+  const currentPage = Math.min(page, pages);
+  const hasFilters = Boolean(term || statusFilter || categoryFilter);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
@@ -101,33 +122,15 @@ const ExpenseManagement: FC = () => {
     return (id: string) => names.get(id) ?? 'Uncategorized';
   }, [categories]);
 
-  const stats = useMemo(() => {
-    const sumBy = (status: ExpenseStatus) =>
-      expenses.filter((e) => e.status === status).reduce((s, e) => s + e.amount, 0);
-    const countBy = (status: ExpenseStatus) => expenses.filter((e) => e.status === status).length;
-    return {
-      pending: sumBy('pending'),
-      pendingCount: countBy('pending'),
-      approved: sumBy('approved'),
-      approvedCount: countBy('approved'),
-      paid: sumBy('paid'),
-      rejected: sumBy('rejected'),
-    };
-  }, [expenses]);
-
-  const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return expenses.filter(
-      (e) =>
-        (!term || e.description.toLowerCase().includes(term) || e.notes?.toLowerCase().includes(term)) &&
-        (!statusFilter || e.status === statusFilter) &&
-        (!categoryFilter || e.categoryId === categoryFilter),
-    );
-  }, [expenses, search, statusFilter, categoryFilter]);
-
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pages);
-  const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const { summary } = list.data;
+  const stats = {
+    pending: summary.pending.total,
+    pendingCount: summary.pending.count,
+    approved: summary.approved.total,
+    approvedCount: summary.approved.count,
+    paid: summary.paid.total,
+    rejected: summary.rejected.total,
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -173,12 +176,13 @@ const ExpenseManagement: FC = () => {
     };
     try {
       if (editing) {
-        const updated = await expenseService.updateExpense(editing._id, payload);
-        setExpenses((list) => list.map((x) => (x._id === updated._id ? updated : x)));
+        await expenseService.updateExpense(editing._id, payload);
+        await list.reload();
         toast.success('Expense updated');
       } else {
-        const created = await expenseService.createExpense(payload, submitKey);
-        setExpenses((list) => [created, ...list]);
+        await expenseService.createExpense(payload, submitKey);
+        setPage(1);
+        await list.reload();
         toast.success(perms.canApprove ? 'Expense recorded' : 'Expense submitted for approval');
       }
       setFormOpen(false);
@@ -189,7 +193,7 @@ const ExpenseManagement: FC = () => {
     }
   };
 
-  const replaceExpense = (updated: Expense) => setExpenses((list) => list.map((x) => (x._id === updated._id ? updated : x)));
+  const replaceExpense = (_updated: Expense) => list.reload();
 
   const approve = async (expense: Expense) => {
     setReviewing(expense._id);
@@ -258,7 +262,7 @@ const ExpenseManagement: FC = () => {
     setDeleting(true);
     try {
       await expenseService.deleteExpense(toDelete._id);
-      setExpenses((list) => list.filter((x) => x._id !== toDelete._id));
+      await list.reload();
       toast.success('Expense deleted');
       setToDelete(null);
     } catch (err) {
@@ -357,18 +361,18 @@ const ExpenseManagement: FC = () => {
         </Select>
       </div>
 
-      {filtered.length === 0 ? (
+      {pageItems.length === 0 ? (
         <EmptyState
           icon={<MdReceipt className="w-7 h-7" />}
-          title={expenses.length === 0 ? 'No expenses yet' : 'No expenses match your filters'}
+          title={!hasFilters ? 'No expenses yet' : 'No expenses match your filters'}
           description={
-            expenses.length === 0
+            !hasFilters
               ? 'Log your first business expense to start tracking spending.'
               : 'Try a different search or clear the filters.'
           }
           action={
             perms.canCreate &&
-            expenses.length === 0 && (
+            !hasFilters && (
               <Button icon={<MdAdd className="w-4 h-4" />} onClick={openCreate}>
                 New Expense
               </Button>
@@ -462,7 +466,7 @@ const ExpenseManagement: FC = () => {
               </table>
             </div>
           </div>
-          <Pagination page={currentPage} pages={pages} total={filtered.length} onChange={setPage} />
+          <Pagination page={currentPage} pages={pages} total={totalCount} onChange={setPage} />
         </>
       )}
 

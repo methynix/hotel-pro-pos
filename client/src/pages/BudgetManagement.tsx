@@ -43,7 +43,7 @@ const BudgetManagement: FC = () => {
     async () => {
       const [budgets, alerts, categories] = await Promise.all([
         budgetService.getAllBudgets() as unknown as Promise<BudgetWithStatus[]>,
-        budgetService.getAlerts().catch(() => []),
+        budgetService.getAlerts(),
         categoryService.getAllCategories(),
       ]);
       return { budgets, alerts, categories };

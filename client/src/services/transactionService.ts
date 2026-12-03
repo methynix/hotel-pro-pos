@@ -1,10 +1,10 @@
-import { Transaction, TransactionFilters } from '../types';
+import { Transaction, TransactionFilters, TransactionSummary } from '../types';
 import { getPage, createOne, updateOne } from './crud';
 
 const BASE = '/transactions';
 
 export const transactionService = {
-  getAllTransactions: (filters: TransactionFilters = {}) => getPage<Transaction>(BASE, filters),
+  getAllTransactions: (filters: TransactionFilters = {}) => getPage<Transaction, TransactionSummary>(BASE, filters),
   createTransaction: (data: Partial<Transaction>, idempotencyKey?: string) =>
     createOne<Transaction>(BASE, data, idempotencyKey),
   updateTransaction: (id: string, data: Partial<Transaction>) =>

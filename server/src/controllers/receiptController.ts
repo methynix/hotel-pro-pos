@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { Receipt } from '../models/Receipt';
 import { receiptService } from '../services/receiptService';
 import { sendSuccess, sendPaginated } from '../utils/response';
-import { AuthorizationError, ValidationError } from '../utils/errors';
+import { AuthorizationError, NotFoundError, ValidationError } from '../utils/errors';
 import { securityLogger } from '../services/securityLogger';
 import { orgScope } from '../middleware/auth';
 import { Organization } from '../models/Organization';
@@ -27,10 +27,8 @@ export const receiptController = {
       const { transactionId } = req.params;
       const receipt = await Receipt.findOne({ transactionId, ...orgScope(req) });
 
-      if (!receipt) {
-        securityLogger.logPermissionDenied(req.user?.userId || 'unknown', `receipt:${transactionId}`, req.ip || 'unknown');
-        throw new AuthorizationError('Not authorized to view this receipt');
-      }
+      // Org-scoped lookup: a receipt that doesn't exist for this organization is simply not found.
+      if (!receipt) throw new NotFoundError('Receipt for this transaction');
 
       sendSuccess(res, 200, receipt);
     } catch (error) {

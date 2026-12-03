@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import mongoose from 'mongoose';
 import { Expense, IExpense, ExpenseStatus } from '../models/Expense';
 import { Category } from '../models/Category';
 import { sendSuccess, sendPaginated } from '../utils/response';
@@ -6,7 +7,8 @@ import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
 import { orgScope } from '../middleware/auth';
 import { CAN_APPROVE, hasRole } from '../config/permissions';
 import { parse } from '../utils/validate';
-import { formatMinor } from '../utils/money';
+import { formatMinor, fromMinor } from '../utils/money';
+import { str, objectId, searchRegex, pageParams } from '../utils/listFilters';
 import { actorFrom, auditService } from '../services/auditService';
 import { ledgerService } from '../services/ledgerService';
 import { budgetService } from '../services/budgetService';
@@ -63,16 +65,35 @@ export const expenseController = {
   // lets managers find and approve what operators submit.
   async getAll(req: Request, res: Response, next: NextFunction) {
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const limit = Math.min(parseInt(req.query.limit as string) || 20, 500);
-      const skip = (page - 1) * limit;
+      const { page, limit, skip } = pageParams(req.query);
+      const filter: Record<string, unknown> = { ...orgScope(req) };
 
-      const [expenses, total] = await Promise.all([
-        Expense.find(orgScope(req)).skip(skip).limit(limit).sort({ createdAt: -1 }),
-        Expense.countDocuments(orgScope(req)),
+      const status = str(req.query.status);
+      if (['pending', 'approved', 'rejected', 'paid'].includes(status)) filter.status = status;
+      const categoryId = objectId(req.query.categoryId);
+      if (categoryId) filter.categoryId = categoryId;
+      const term = str(req.query.search);
+      if (term) {
+        const rx = searchRegex(term);
+        filter.$or = [{ description: rx }, { notes: rx }];
+      }
+
+      const [expenses, total, byStatus] = await Promise.all([
+        Expense.find(filter).skip(skip).limit(limit).sort({ createdAt: -1 }),
+        Expense.countDocuments(filter),
+        // Totals per status across the whole organization, independent of the filters.
+        Expense.aggregate([
+          { $match: { organizationId: new mongoose.Types.ObjectId(req.user!.organizationId!) } },
+          { $group: { _id: '$status', total: { $sum: '$amount' }, count: { $sum: 1 } } },
+        ]),
       ]);
+      const summary: Record<string, { total: number; count: number }> = {};
+      for (const s of ['pending', 'approved', 'paid', 'rejected']) {
+        const row = byStatus.find((r) => r._id === s);
+        summary[s] = { total: fromMinor(row?.total ?? 0), count: row?.count ?? 0 };
+      }
 
-      sendPaginated(res, 200, expenses, { page, limit, total });
+      sendPaginated(res, 200, expenses, { page, limit, total }, summary);
     } catch (error) {
       next(error);
     }

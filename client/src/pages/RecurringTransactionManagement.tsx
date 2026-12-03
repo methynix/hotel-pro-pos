@@ -60,8 +60,8 @@ const RecurringTransactionManagement: FC = () => {
     async () => {
       const [items, categories, accounts] = await Promise.all([
         recurringTransactionService.getAllRecurring(),
-        categoryService.getAllCategories().catch(() => [] as Category[]),
-        accountService.getAllAccounts().catch(() => [] as Account[]),
+        categoryService.getAllCategories(),
+        accountService.getAllAccounts(),
       ]);
       return { items, categories, accounts };
     },

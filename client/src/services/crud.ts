@@ -8,7 +8,7 @@ export async function getList<T>(url: string, params: object = {}): Promise<T[]>
   return data.data ?? [];
 }
 
-export async function getPage<T>(url: string, params: ListParams = {}): Promise<Paginated<T>> {
+export async function getPage<T, S = Record<string, never>>(url: string, params: ListParams = {}): Promise<Paginated<T, S>> {
   const { data } = await axiosInstance.get<PaginatedResponse<T>>(url, { params });
   const items = data.data ?? [];
   const page = params.page ?? 1;
@@ -16,7 +16,18 @@ export async function getPage<T>(url: string, params: ListParams = {}): Promise<
   return {
     items,
     pagination: data.meta?.pagination ?? { page, limit, total: items.length, pages: 1 },
+    summary: (data.meta?.summary ?? {}) as S,
   };
+}
+
+/** Loads every page of a list, for small reference lists the UI needs in full (members, etc.). */
+export async function getAllPages<T>(url: string, params: object = {}, pageSize = 100): Promise<T[]> {
+  const all: T[] = [];
+  for (let page = 1; ; page++) {
+    const result = await getPage<T>(url, { ...params, page, limit: pageSize });
+    all.push(...result.items);
+    if (page >= result.pagination.pages || result.items.length === 0) return all;
+  }
 }
 
 /**

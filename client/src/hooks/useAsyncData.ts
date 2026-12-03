@@ -15,6 +15,7 @@ export function useAsyncData<T>(loader: () => Promise<T>, initial: T, deps: Depe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(0);
+  const loadedOnce = useRef(false);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const load = useCallback(loader, deps);
@@ -30,12 +31,16 @@ export function useAsyncData<T>(loader: () => Promise<T>, initial: T, deps: Depe
     } catch (err) {
       if (requestId === latest.current) setError(errorMessage(err, 'Failed to load data'));
     } finally {
-      if (requestId === latest.current) setLoading(false);
+      if (requestId === latest.current) {
+        loadedOnce.current = true;
+        setLoading(false);
+      }
     }
   }, [load]);
 
   useEffect(() => {
-    setLoading(true);
+    // Only the first load blanks the page; later loads (new page or filter) keep the old rows visible.
+    if (!loadedOnce.current) setLoading(true);
     reload();
   }, [reload]);
 

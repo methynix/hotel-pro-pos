@@ -1,4 +1,4 @@
-import { Expense, ExpenseFilters } from '../types';
+import { Expense, ExpenseFilters, ExpenseSummary } from '../types';
 import { getPage, createOne, updateOne, deleteOne } from './crud';
 
 const BASE = '/expenses';
@@ -11,7 +11,7 @@ export interface PayExpenseInput {
 }
 
 export const expenseService = {
-  getAllExpenses: (filters: ExpenseFilters = {}) => getPage<Expense>(BASE, filters),
+  getAllExpenses: (filters: ExpenseFilters = {}) => getPage<Expense, ExpenseSummary>(BASE, filters),
   createExpense: (data: Partial<Expense>, idempotencyKey?: string) => createOne<Expense>(BASE, data, idempotencyKey),
   updateExpense: (id: string, data: Partial<Expense>) => updateOne<Expense>(`${BASE}/${id}`, data),
   deleteExpense: (id: string) => deleteOne(`${BASE}/${id}`),

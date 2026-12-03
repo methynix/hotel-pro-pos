@@ -19,6 +19,7 @@ import { receiptService } from '../services/receiptService';
 import { newIdempotencyKey } from '../services/crud';
 import { Account, Category, Transaction, TransactionType } from '../types';
 import { useAsyncData } from '../hooks/useAsyncData';
+import { useDebounced } from '../hooks/useDebounced';
 import { usePermissions } from '../hooks/usePermissions';
 import { useToast } from '../hooks/useToast';
 import { useFormatters } from '../hooks/useFormatters';
@@ -55,6 +56,7 @@ const TYPE_META: Record<TransactionType, { label: string; button: string; tone: 
 const PAYMENT_METHODS = ['Cash', 'Bank Transfer', 'Card', 'Mobile Money', 'Cheque', 'Other'];
 const PAGE_SIZE = 15;
 
+
 const EMPTY_FILTERS = {
   search: '',
   dateFrom: '',
@@ -81,38 +83,47 @@ const EMPTY_FORM = {
   reference: '',
 };
 
-/** True when the transaction posts to (or moves money through) the account. */
-const touchesAccount = (t: Transaction, accountId: string) =>
-  t.accountId === accountId || t.fromAccountId === accountId || t.toAccountId === accountId;
-
 const TransactionManagement: FC = () => {
   const perms = usePermissions();
   const toast = useToast();
   const fmt = useFormatters();
 
-  const { data, setData, loading, error, reload } = useAsyncData(
+  // Categories and accounts are needed to render and fill the form; a failure here
+  // is shown, never swallowed into an empty list.
+  const refs = useAsyncData(
     async () => {
-      const [transactions, categories, accounts] = await Promise.all([
-        transactionService.getAllTransactions({ page: 1, limit: 500 }).then((r) => r.items),
-        categoryService.getAllCategories().catch(() => [] as Category[]),
-        accountService.getAllAccounts().catch(() => [] as Account[]),
-      ]);
-      return { transactions, categories, accounts };
+      const [categories, accounts] = await Promise.all([categoryService.getAllCategories(), accountService.getAllAccounts()]);
+      return { categories, accounts };
     },
-    { transactions: [] as Transaction[], categories: [] as Category[], accounts: [] as Account[] },
+    { categories: [] as Category[], accounts: [] as Account[] },
   );
-  const { transactions, categories, accounts } = data;
-  const setTransactions = (update: (list: Transaction[]) => Transaction[]) =>
-    setData((d) => ({ ...d, transactions: update(d.transactions) }));
+  const { categories, accounts } = refs.data;
+
+  const [showFilter, setShowFilter] = useState(false);
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [page, setPage] = useState(1);
+  const search = useDebounced(filters.search.trim(), 300);
+
+  // Filtering, searching and pagination all happen on the server, so every
+  // record is reachable no matter how many there are.
+  const list = useAsyncData(
+    () => transactionService.getAllTransactions({ ...filters, search, page, limit: PAGE_SIZE }),
+    { items: [] as Transaction[], pagination: { page: 1, limit: PAGE_SIZE, total: 0, pages: 1 }, summary: { inflow: 0, outflow: 0 } },
+    [search, filters.dateFrom, filters.dateTo, filters.amountMin, filters.amountMax, filters.status, filters.type, filters.accountId, filters.hideVoided, page],
+  );
+  const loading = refs.loading || list.loading;
+  const error = list.error || refs.error;
+  const reload = () => Promise.all([refs.reload(), list.reload()]).then(() => undefined);
+  const pageItems = list.data.items;
+  const totalCount = list.data.pagination.total;
+  const pages = Math.max(1, list.data.pagination.pages);
+  const currentPage = Math.min(page, pages);
+  const totals = { ...list.data.summary, net: list.data.summary.inflow - list.data.summary.outflow };
 
   const categoryById = useMemo(() => new Map(categories.map((c) => [c._id, c])), [categories]);
   const accountById = useMemo(() => new Map(accounts.map((a) => [a._id, a])), [accounts]);
   const activeAccounts = useMemo(() => accounts.filter((a) => a.status === 'active'), [accounts]);
   const accountName = (id?: string) => (id && accountById.get(id)?.name) || 'Unknown account';
-
-  const [showFilter, setShowFilter] = useState(false);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [page, setPage] = useState(1);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -131,46 +142,8 @@ const TransactionManagement: FC = () => {
     setFilters((f) => ({ ...f, ...patch }));
     setPage(1);
   };
+  const hasFilters = Object.values(filters).some(Boolean);
   const activeFilterCount = Object.entries(filters).filter(([k, v]) => k !== 'search' && v).length;
-
-  const filtered = useMemo(() => {
-    const term = filters.search.trim().toLowerCase();
-    const from = filters.dateFrom ? new Date(`${filters.dateFrom}T00:00:00`) : null;
-    const to = filters.dateTo ? new Date(`${filters.dateTo}T23:59:59.999`) : null;
-    return transactions.filter((t) => {
-      const date = new Date(t.transactionDate);
-      const category = t.categoryId ? categoryById.get(t.categoryId)?.name ?? '' : '';
-      const accounts = [t.accountId, t.fromAccountId, t.toAccountId].map((id) => (id ? accountById.get(id)?.name ?? '' : ''));
-      return (
-        (!term ||
-          t.description.toLowerCase().includes(term) ||
-          category.toLowerCase().includes(term) ||
-          accounts.some((name) => name.toLowerCase().includes(term)) ||
-          t.reference?.toLowerCase().includes(term)) &&
-        (!filters.hideVoided || !t.isVoided) &&
-        (!filters.status || t.status === filters.status) &&
-        (!filters.type || t.type === filters.type) &&
-        (!filters.accountId || touchesAccount(t, filters.accountId)) &&
-        (!filters.amountMin || t.amount >= parseFloat(filters.amountMin)) &&
-        (!filters.amountMax || t.amount <= parseFloat(filters.amountMax)) &&
-        (!from || date >= from) &&
-        (!to || date <= to)
-      );
-    });
-  }, [transactions, filters, categoryById, accountById]);
-
-  // Only completed, non-voided income and expense count as money in and out;
-  // transfers just move money between your own accounts.
-  const totals = useMemo(() => {
-    const completed = filtered.filter((t) => t.status === 'completed' && !t.isVoided);
-    const inflow = completed.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const outflow = completed.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-    return { inflow, outflow, net: inflow - outflow };
-  }, [filtered]);
-
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pages);
-  const pageItems = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const categoriesFor = (type: TransactionType) => categories.filter((c) => c.type === type);
 
@@ -249,12 +222,13 @@ const TransactionManagement: FC = () => {
     };
     try {
       if (editing) {
-        const updated = await transactionService.updateTransaction(editing._id, payload);
-        setTransactions((list) => list.map((t) => (t._id === updated._id ? updated : t)));
+        await transactionService.updateTransaction(editing._id, payload);
+        await list.reload();
         toast.success('Transaction updated');
       } else {
-        const created = await transactionService.createTransaction(payload, submitKey);
-        setTransactions((list) => [created, ...list]);
+        await transactionService.createTransaction(payload, submitKey);
+        setPage(1);
+        await list.reload();
         toast.success('Transaction recorded');
       }
       setFormOpen(false);
@@ -269,7 +243,7 @@ const TransactionManagement: FC = () => {
   const handlePrintReceipt = async (transactionId: string) => {
     setPrinting(transactionId);
     try {
-      let receipt = await receiptService.getReceiptsByTransaction(transactionId).catch(() => null);
+      let receipt = await receiptService.findReceiptByTransaction(transactionId);
       if (!receipt) {
         receipt = await receiptService.generateReceipt(transactionId);
       }
@@ -290,11 +264,7 @@ const TransactionManagement: FC = () => {
   };
 
   // Balances changed on the server; keep the account list current.
-  const refreshAccounts = () =>
-    accountService
-      .getAllAccounts()
-      .then((fresh) => setData((d) => ({ ...d, accounts: fresh })))
-      .catch(() => undefined);
+  const refreshAccounts = () => refs.reload();
 
   const openVoid = (t: Transaction) => {
     setToVoid(t);
@@ -309,8 +279,8 @@ const TransactionManagement: FC = () => {
     setVoiding(true);
     setVoidError(null);
     try {
-      const voided = await transactionService.voidTransaction(toVoid._id, voidReason.trim());
-      setTransactions((list) => list.map((t) => (t._id === voided._id ? voided : t)));
+      await transactionService.voidTransaction(toVoid._id, voidReason.trim());
+      await list.reload();
       toast.success(toVoid.expenseId ? 'Payment voided; the expense is back to approved' : 'Transaction voided');
       setToVoid(null);
       refreshAccounts();
@@ -370,7 +340,7 @@ const TransactionManagement: FC = () => {
           label="Net"
           value={fmt.money(totals.net)}
           tone="accent"
-          hint={`${filtered.length} transactions, completed only in totals`}
+          hint={`${totalCount} transactions, completed only in totals`}
         />
       </StatStrip>
 
@@ -484,18 +454,18 @@ const TransactionManagement: FC = () => {
             )
           }
         />
-      ) : filtered.length === 0 ? (
+      ) : pageItems.length === 0 ? (
         <EmptyState
           icon={<MdSwapHoriz className="w-7 h-7" />}
-          title={transactions.length === 0 ? 'No transactions yet' : 'No transactions match your filters'}
+          title={!hasFilters ? 'No transactions yet' : 'No transactions match your filters'}
           description={
-            transactions.length === 0
+            !hasFilters
               ? 'Record money coming in, going out, or moving between accounts to see it here.'
               : 'Try a different search or clear the filters.'
           }
           action={
             perms.canCreate &&
-            transactions.length === 0 && (
+            !hasFilters && (
               <Button icon={<MdAdd className="w-4 h-4" />} onClick={openCreate}>
                 New Transaction
               </Button>
@@ -595,7 +565,7 @@ const TransactionManagement: FC = () => {
               </table>
             </div>
           </div>
-          <Pagination page={currentPage} pages={pages} total={filtered.length} onChange={setPage} />
+          <Pagination page={currentPage} pages={pages} total={totalCount} onChange={setPage} />
         </>
       )}
 

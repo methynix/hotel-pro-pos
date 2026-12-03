@@ -25,6 +25,16 @@ export const receiptService = {
     return data.data as Receipt;
   },
 
+  /** The receipt for a transaction, or null if none exists yet. Any other failure still throws. */
+  async findReceiptByTransaction(transactionId: string): Promise<Receipt | null> {
+    try {
+      return await this.getReceiptsByTransaction(transactionId);
+    } catch (err) {
+      if ((err as { status?: number })?.status === 404) return null;
+      throw err;
+    }
+  },
+
   async getAllReceipts(page = 1, limit = 20) {
     const { data } = await apiClient.get('/receipts', {
       params: { page, limit },

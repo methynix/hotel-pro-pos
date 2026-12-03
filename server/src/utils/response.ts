@@ -23,7 +23,8 @@ export const sendPaginated = <T>(
   res: Response,
   statusCode: number,
   data: T[],
-  pagination: { page: number; limit: number; total: number }
+  pagination: { page: number; limit: number; total: number },
+  summary?: Record<string, unknown>
 ): void => {
   const response: PaginatedResponse<T> = {
     success: true,
@@ -38,6 +39,7 @@ export const sendPaginated = <T>(
         total: pagination.total,
         pages: Math.ceil(pagination.total / pagination.limit),
       },
+      ...(summary ? { summary } : {}),
     },
   };
   res.status(statusCode).json(response);

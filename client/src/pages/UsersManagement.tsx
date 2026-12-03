@@ -60,7 +60,7 @@ const UsersManagement: FC = () => {
   const { data, setData, loading, error, reload } = useAsyncData(
     async () => {
       const [members, invitations] = await Promise.all([
-        userService.getAllUsers({ limit: 100 }).then((res) => res.items),
+        userService.getAllMembers(),
         invitationService.getPending(),
       ]);
       return { members, invitations };
